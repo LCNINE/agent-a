@@ -49,4 +49,6 @@ jobs:
           files=(dist/*.AppImage)
           # 자동 업데이트 메타파일은 생성될 때만 첨부
           [ -f dist/latest-linux.yml ] && files+=(dist/latest-linux.yml) || true
+          # 윈도우 빌드보다 먼저 끝나면 릴리스가 아직 없다
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --title "${tag#v}"
           gh release upload "$tag" "${files[@]}" --clobber
