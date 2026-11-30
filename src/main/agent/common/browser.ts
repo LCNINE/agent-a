@@ -161,6 +161,11 @@ export async function startBrowser(credentials: LoginCredentials) {
     return context
   } catch (error) {
     log.error('브라우저 시작 실패:', error)
+
+    if (error instanceof Error && error.message.includes("distribution 'chrome' is not found")) {
+      throw new Error('Google Chrome 이 없습니다. https://www.google.com/chrome 에서 설치해 주세요.')
+    }
+
     throw new Error(`브라우저 시작 실패: ${error instanceof Error ? error.message : String(error)}`)
   }
 }

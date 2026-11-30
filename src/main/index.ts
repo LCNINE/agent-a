@@ -24,7 +24,13 @@ export function stopPowerSaveBlocker(): void {
   }
 }
 
+const RELEASES_URL = 'https://github.com/LCNINE/agent-a/releases/latest'
+
+// 미서명 macOS 앱은 자동 설치가 거부되므로 알림만 띄운다
+const NOTIFY_ONLY = process.platform === 'darwin'
+
 let progressBar: any = null
+let quitting = false
 
 function createWindow(): void {
   // Create the browser window.
@@ -41,6 +47,18 @@ function createWindow(): void {
     },
     titleBarStyle: 'hidden'
   })
+
+  // macOS 는 창을 닫아도 앱이 살아 있으므로 숨겼다가 Dock 클릭 때 다시 보여 준다
+  if (process.platform === 'darwin') {
+    mainWindow.setWindowButtonVisibility(false)
+
+    mainWindow.on('close', (event) => {
+      if (quitting) return
+
+      event.preventDefault()
+      mainWindow.hide()
+    })
+  }
 
   registerIpcHandlers(mainWindow)
   setMainWindow(mainWindow)
@@ -74,6 +92,22 @@ function setupAutoUpdater() {
   })
 
   autoUpdater.on('update-available', (info) => {
+    if (NOTIFY_ONLY) {
+      dialog
+        .showMessageBox({
+          type: 'info',
+          title: '업데이트 확인',
+          message: `v${info.version} 버전이 나왔습니다.`,
+          detail: '새 dmg 파일을 받아 앱을 교체해 주세요.',
+          buttons: ['다운로드 페이지 열기', '나중에']
+        })
+        .then((result) => {
+          if (result.response === 0) shell.openExternal(RELEASES_URL)
+        })
+
+      return
+    }
+
     dialog
       .showMessageBox({
         type: 'info',
@@ -138,6 +172,8 @@ function setupAutoUpdater() {
     }
 
     console.error('업데이트 중 오류 발생:', err)
+    if (NOTIFY_ONLY) return
+
     dialog.showErrorBox('업데이트 오류', '업데이트 중 오류가 발생했습니다.\n' + err.message)
   })
 
@@ -170,8 +206,15 @@ app.whenReady().then(() => {
   app.on('activate', function () {
     // On macOS it's common to re-create a window in the app when the
     // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    const [mainWindow] = BrowserWindow.getAllWindows()
+
+    if (mainWindow) mainWindow.show()
+    else createWindow()
   })
+})
+
+app.on('before-quit', () => {
+  quitting = true
 })
 
 // Quit when all windows are closed, except on macOS. There, it's common

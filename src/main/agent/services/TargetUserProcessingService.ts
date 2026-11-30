@@ -661,7 +661,7 @@ export class TargetUserProcessingService {
       await this.page.waitForTimeout(500)
 
       // 기존 내용 삭제 (있을 경우)
-      await this.page.keyboard.press('Control+A')
+      await this.page.keyboard.press('ControlOrMeta+A')
       await this.page.waitForTimeout(100)
       await this.page.keyboard.press('Backspace')
       await this.page.waitForTimeout(300)
@@ -738,7 +738,7 @@ export class TargetUserProcessingService {
         // 입력창에 포커스 후 재입력 시도
         await commentTextarea.click({ force: true })
         await this.page.waitForTimeout(300)
-        await this.page.keyboard.press('Control+A')
+        await this.page.keyboard.press('ControlOrMeta+A')
         await this.page.keyboard.press('Backspace')
         await this.page.waitForTimeout(200)
         await this.page.keyboard.type(generatedComment, { delay: 50 })
