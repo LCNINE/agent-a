@@ -1,7 +1,7 @@
 import { Locator, Page } from 'playwright-core'
 import { AgentConfig, TargetUser } from '../../..'
 import { checkedAction } from '../common/checkedAction'
-import { randomSleep } from '../common/timeUtils'
+import { randomSleep, skipWaitSeconds, wait } from '../common/timeUtils'
 
 interface TargetUserProcessingOptions {
   likeEnabled: boolean
@@ -22,6 +22,8 @@ export class TargetUserProcessingService {
   private config: AgentConfig
   private options: TargetUserProcessingOptions
   private shouldStop: boolean = false
+  // 현재 유저에게 실제 활동을 시도했는지 (건너뛴 유저는 짧게 대기)
+  private userTouched: boolean = false
 
   constructor(
     page: Page,
@@ -54,6 +56,8 @@ export class TargetUserProcessingService {
         break
       }
 
+      this.userTouched = false
+
       try {
         this.options.onUserStatusUpdate?.(user.username, 'processing')
         await this.processUser(user.username)
@@ -67,12 +71,21 @@ export class TargetUserProcessingService {
       // 유저 간 대기
       if (!this.shouldStop) {
         const waitSeconds = this.config.workIntervalSeconds || 60
-        this.log('유저 간 대기', `${waitSeconds}초`)
-        await new Promise(resolve => setTimeout(resolve, waitSeconds * 1000))
+
+        if (this.userTouched) {
+          await this.waitFor('유저 간 대기', waitSeconds)
+        } else {
+          await this.waitFor('건너뛴 유저 - 짧은 대기', skipWaitSeconds(120, 240, waitSeconds))
+        }
       }
     }
 
     this.log('타겟 유저 처리 완료')
+  }
+
+  private async waitFor(reason: string, seconds: number): Promise<void> {
+    this.log(reason, `${seconds}초`)
+    await wait(seconds * 1000)
   }
 
   private async processUser(username: string): Promise<void> {
@@ -93,6 +106,7 @@ export class TargetUserProcessingService {
     }
 
     if (!profileLoaded) {
+      this.userTouched = true
       throw new Error('프로필 페이지 로드 실패')
     }
 
@@ -100,6 +114,7 @@ export class TargetUserProcessingService {
 
     // 팔로우 시도 (옵션 활성화 시)
     if (this.options.tryFollowOnVisit) {
+      this.userTouched = true
       await this.tryFollowUser(username)
     }
 
@@ -162,6 +177,8 @@ export class TargetUserProcessingService {
           break
         }
 
+        if (result !== 'skipped') this.userTouched = true
+
         if (result === true) {
           processedCount++
           this.log('게시물 처리 완료', `${username}: ${processedCount}/${postsToProcess}`)
@@ -172,8 +189,12 @@ export class TargetUserProcessingService {
         // 게시물 간 대기 - 설정된 postIntervalSeconds 사용
         if (processedCount < postsToProcess && !this.shouldStop) {
           const waitSeconds = this.config.postIntervalSeconds || 60
-          this.log('게시물 간 대기', `${waitSeconds}초`)
-          await new Promise(resolve => setTimeout(resolve, waitSeconds * 1000))
+
+          if (result === 'skipped') {
+            await this.waitFor('건너뛴 게시물 - 짧은 대기', skipWaitSeconds(30, 60, waitSeconds))
+          } else {
+            await this.waitFor('게시물 간 대기', waitSeconds)
+          }
         }
       } catch (error) {
         this.log('게시물 처리 실패', `${username} 게시물 ${currentIndex + 1}: ${error instanceof Error ? error.message : String(error)}`, false)
@@ -337,7 +358,7 @@ export class TargetUserProcessingService {
     }
   }
 
-  private async processPost(postLocator: Locator, username: string, postIndex: number): Promise<boolean | 'user_too_old'> {
+  private async processPost(postLocator: Locator, username: string, postIndex: number): Promise<boolean | 'skipped' | 'user_too_old'> {
     this.log('게시물 클릭 시도', `${username} 게시물 ${postIndex + 1}`)
 
     // 게시물 요소로 스크롤
@@ -363,7 +384,7 @@ export class TargetUserProcessingService {
     if (postUrl && this.options.checkCommentHistory) {
       if (await this.options.checkCommentHistory(postUrl)) {
         this.log('이미 댓글 작성한 게시물 (Supabase 기록)', `${username} 게시물 ${postIndex + 1} - 건너뜀`)
-        return false
+        return 'skipped'
       }
     }
 
@@ -446,7 +467,7 @@ export class TargetUserProcessingService {
       // 이미 모든 작업 완료된 경우 - 이 게시물 건너뛰기
       if (!needLike && !needComment) {
         this.log('이미 처리된 게시물 - 건너뜀', `${username} 게시물 ${postIndex + 1}`)
-        return false // 처리하지 않음 → 다음 게시물로
+        return 'skipped' // 처리하지 않음 → 다음 게시물로
       }
 
       // 좋아요 처리 (아직 안 했으면)
@@ -471,6 +492,11 @@ export class TargetUserProcessingService {
       // 모달 닫기
       await this.closeModal()
       await this.page.waitForTimeout(1000)
+    }
+
+    // 기록을 저장한 뒤에 대기해야 대기 중 앱을 꺼도 기록이 남는다
+    if (commentSuccess) {
+      await this.waitFor('댓글 후 대기', this.config.postIntervalSeconds || 60)
     }
 
     return didSomething // 실제로 작업한 경우만 true
@@ -565,6 +591,44 @@ export class TargetUserProcessingService {
       this.log('좋아요 실패', `${username} 게시물 ${postIndex + 1}`)
       return false
     }
+  }
+
+  /**
+   * 댓글이 올라갔는지 최대 10초 확인 (댓글 목록에 보이거나 입력창이 비워지면 성공)
+   */
+  private async waitForCommentPosted(
+    dialog: Locator,
+    commentTextarea: Locator,
+    comment: string
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await this.page.waitForTimeout(2000)
+
+      const visibleInList = await dialog
+        .evaluate(
+          (el, text) =>
+            Array.from(el.querySelectorAll('span, div')).some(
+              (node) =>
+                !node.closest('[contenteditable="true"], textarea, form') &&
+                !node.querySelector('[contenteditable="true"], textarea') &&
+                node.textContent?.trim() === text
+            ),
+          comment.trim(),
+          { timeout: 1000 }
+        )
+        .catch(() => false)
+
+      if (visibleInList) return true
+
+      const remaining =
+        (await commentTextarea.textContent({ timeout: 1000 }).catch(() => '')) ||
+        (await commentTextarea.inputValue({ timeout: 1000 }).catch(() => '')) ||
+        ''
+
+      if (remaining.trim() === '' || remaining.length < comment.length * 0.5) return true
+    }
+
+    return false
   }
 
   private async handleComment(dialog: Locator, username: string, postIndex: number): Promise<boolean> {
@@ -763,49 +827,25 @@ export class TargetUserProcessingService {
         }
       )
 
-      await this.page.waitForTimeout(2500)
+      if (!(await this.waitForCommentPosted(dialog, commentTextarea, finalText))) {
+        const shareModalOpen = await this.page
+          .locator('[role="dialog"]:has(input[name="queryBox"])')
+          .first()
+          .isVisible()
+          .catch(() => false)
 
-      // 공유 모달이 열렸는지 확인
-      const shareModal = this.page.locator('div[role="dialog"]:has-text("받는 사람"), div[role="dialog"]:has-text("공유")').first()
-      if (await shareModal.isVisible().catch(() => false)) {
-        this.log('공유 모달 감지 - 잘못된 버튼 클릭됨', '', false)
-        await this.page.keyboard.press('Escape')
-        await this.page.waitForTimeout(500)
+        if (shareModalOpen) {
+          this.log('공유 모달 감지 - 잘못된 버튼 클릭됨', '', false)
+          await this.page.keyboard.press('Escape')
+          await this.page.waitForTimeout(500)
+        } else {
+          this.log('댓글 게시 실패', `${username} 게시물 ${postIndex + 1} - 댓글이 확인되지 않음`, false)
+        }
+
         return false
       }
 
-      // 댓글 게시 성공 여부 확인 - 입력창이 비워졌는지 확인
-      const textAfterPost = await commentTextarea.textContent().catch(() => '') ||
-                            await commentTextarea.inputValue().catch(() => '') || ''
-
-      // 입력창이 비워졌으면 성공
-      if (textAfterPost.trim() === '' || textAfterPost.length < finalText.length * 0.5) {
-        this.log('댓글 게시 성공 (입력창 비워짐)', `${username} 게시물 ${postIndex + 1}`, true)
-      } else {
-        // 입력창에 내용이 남아있으면 실패 가능성
-        this.log('댓글 게시 실패 가능성', `입력창에 내용 남음: "${textAfterPost.substring(0, 20)}..."`, false)
-
-        // 추가 확인: 내 댓글이 목록에 있는지 확인
-        const myUsername = this.config.credentials.username
-        const commentsAfter = dialog.locator('ul li span a, h3 a, div._a9zr a, span a[role="link"]')
-        const allAuthors = await commentsAfter.allTextContents().catch(() => [])
-        const foundMyComment = allAuthors.some(author =>
-          author.toLowerCase() === myUsername.toLowerCase()
-        )
-
-        if (foundMyComment) {
-          this.log('댓글 게시 확인됨 (목록에서 발견)', `${username} 게시물 ${postIndex + 1}`, true)
-        } else {
-          this.log('댓글 게시 실패', `${username} 게시물 ${postIndex + 1} - 입력창이 비워지지 않음`, false)
-          return false
-        }
-      }
-
       this.log('댓글 게시 완료', `${username} 게시물 ${postIndex + 1}`, true)
-      // 댓글 후 대기 - 설정된 postIntervalSeconds 사용
-      const waitSeconds = this.config.postIntervalSeconds || 60
-      this.log('댓글 후 대기', `${waitSeconds}초`)
-      await new Promise(resolve => setTimeout(resolve, waitSeconds * 1000))
       return true
     } catch (error) {
       this.log('댓글 처리 중 오류', `${username}: ${error instanceof Error ? error.message : String(error)}`, false)

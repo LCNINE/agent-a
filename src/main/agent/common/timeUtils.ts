@@ -4,6 +4,13 @@ export function wait(ms: number) {
   })
 }
 
+// 건너뛸 때의 짧은 대기(초). 사용자가 설정한 대기보다 길어지지 않는다
+export function skipWaitSeconds(minSeconds: number, maxSeconds: number, configuredSeconds: number) {
+  const seconds = Math.round(minSeconds + Math.random() * (maxSeconds - minSeconds))
+
+  return Math.min(seconds, configuredSeconds)
+}
+
 export async function waitRandom(ms: number, randomFactor: number) {
   if (randomFactor < 0 || randomFactor > 1)
     throw Error('waitRandom의 randomFactor는 0 이상 1 이하여야 함')

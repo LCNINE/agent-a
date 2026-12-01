@@ -489,7 +489,7 @@ export class AgentManager {
 
             if (!commentRes.isAllowed) {
               console.log('[runWork] AI가 댓글 작성을 거부한 게시글 스킵')
-              this.addLog('AI 댓글 거부', '부적절한 게시물', false)
+              this.addLog('AI 댓글 거부', commentRes.reason, false)
               if (modalVisible) await this.page!.getByLabel(/닫기|Close/).first().click().catch(() => {})
               return false
             }
@@ -870,7 +870,7 @@ export class AgentManager {
 
                 if (!commentRes.isAllowed) {
                   console.log('AI가 댓글 작성을 거부한 게시글 스킵')
-                  this.addLog('AI 댓글 거부', '부적절한 게시물', false)
+                  this.addLog('AI 댓글 거부', commentRes.reason, false)
                   await this.page!.getByLabel(/닫기|Close/).click()
                   return false
                 }
@@ -1162,7 +1162,7 @@ export class AgentManager {
 
               if (!commentRes.isAllowed) {
                 console.log('[runWork] AI가 댓글 작성을 거부한 게시글 스킵')
-                this.addLog('AI 답글 거부', '부적절한 내용', false)
+                this.addLog('AI 답글 거부', commentRes.reason, false)
                 return false
               }
               this.addLog('AI 답글 생성 완료', commentRes.comment)
@@ -1269,7 +1269,7 @@ export class AgentManager {
                 })
 
                 if (!commentRes.isAllowed) {
-                  this.addLog('AI 댓글 거부', '부적절한 게시물', false)
+                  this.addLog('AI 댓글 거부', commentRes.reason, false)
                   return null
                 }
                 this.addLog('AI 댓글 생성 완료', commentRes.comment)
@@ -1465,7 +1465,7 @@ export class AgentManager {
             })
 
             if (!commentRes.isAllowed) {
-              this.addLog('AI 댓글 거부', '부적절한 게시물', false)
+              this.addLog('AI 댓글 거부', commentRes.reason, false)
               return null
             }
             this.addLog('AI 댓글 생성 완료', commentRes.comment)
