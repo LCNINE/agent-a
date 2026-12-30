@@ -10,10 +10,12 @@ import {
   saveCommentHistory,
   hasCommentedOnPost,
   addCommentedPost,
+  addRecentComment,
   CommentHistory,
   hasCommentedOnPostSupabase,
   saveCommentToSupabase
 } from '../common/commentHistory'
+import { buildCommentContent, readOtherComments } from '../common/commentContext'
 import { ArticleProcessingService } from '../services/ArticleProcessingService'
 import { HashtagService } from '../services/HashtagProcessingService'
 import { MyFeedInteractionService } from '../services/MyFeedInteractionService'
@@ -479,13 +481,7 @@ export class AgentManager {
 
             // 4. AI 댓글 생성 및 작성
             this.addLog('AI 댓글 생성 중')
-            const commentRes = await callGenerateComments({
-              image: base64Image,
-              content: content,
-              minLength: this.config.commentLength.min,
-              maxLength: this.config.commentLength.max,
-              prompt: this.config.prompt
-            })
+            const commentRes = await this.generateComment(base64Image, content, commentScope, author)
 
             if (!commentRes.isAllowed) {
               console.log('[runWork] AI가 댓글 작성을 거부한 게시글 스킵')
@@ -860,13 +856,7 @@ export class AgentManager {
                 const base64Image = mediaBase64.toString('base64')
 
                 this.addLog('AI 댓글 생성 중')
-                const commentRes = await callGenerateComments({
-                  image: base64Image,
-                  content: content || '',
-                  minLength: this.config.commentLength.min,
-                  maxLength: this.config.commentLength.max,
-                  prompt: this.config.prompt
-                })
+                const commentRes = await this.generateComment(base64Image, content || '', this.page!.locator('[role="dialog"]').first(), author)
 
                 if (!commentRes.isAllowed) {
                   console.log('AI가 댓글 작성을 거부한 게시글 스킵')
@@ -1260,13 +1250,7 @@ export class AgentManager {
               },
               onComment: async (username: string, postIndex: number, imageBase64: string, content: string) => {
                 this.addLog('AI 댓글 생성 중', `${username} 게시물 ${postIndex + 1}`)
-                const commentRes = await callGenerateComments({
-                  image: imageBase64,
-                  content: content,
-                  minLength: this.config.commentLength.min,
-                  maxLength: this.config.commentLength.max,
-                  prompt: this.config.prompt
-                })
+                const commentRes = await this.generateComment(imageBase64, content, this.page!.locator('[role="dialog"]').first(), username)
 
                 if (!commentRes.isAllowed) {
                   this.addLog('AI 댓글 거부', commentRes.reason, false)
@@ -1427,6 +1411,36 @@ export class AgentManager {
     }
   }
 
+  /** 최근 우리 댓글과 게시물의 다른 댓글을 참고해 AI 댓글을 생성한다 */
+  private async generateComment(
+    image: string,
+    caption: string,
+    scope: Locator,
+    postAuthor: string | null
+  ): ReturnType<typeof callGenerateComments> {
+    const otherComments = await readOtherComments(scope, [
+      this.config.credentials.username,
+      postAuthor ?? ''
+    ])
+    const recentComments = this.commentHistory.recentComments ?? []
+    this.addLog('댓글 분위기 참고', `다른 댓글 ${otherComments.length}개, 최근 우리 댓글 ${recentComments.length}개`)
+
+    const commentRes = await callGenerateComments({
+      image,
+      content: buildCommentContent(caption, recentComments, otherComments),
+      minLength: this.config.commentLength.min,
+      maxLength: this.config.commentLength.max,
+      prompt: this.config.prompt
+    })
+
+    // 게시 성공 여부와 무관하게 기록한다 (중복 표현 방지용이라 게시 실패분이 섞여도 무해)
+    if (commentRes.isAllowed) {
+      addRecentComment(this.commentHistory, commentRes.comment)
+      saveCommentHistory(this.config.credentials.username, this.commentHistory)
+    }
+    return commentRes
+  }
+
   /**
    * 수집된 유저를 즉시 처리 (실시간 처리)
    * - 프로필 방문 → 팔로우 → 게시물 좋아요/댓글
@@ -1456,13 +1470,7 @@ export class AgentManager {
           },
           onComment: async (username: string, postIndex: number, imageBase64: string, content: string) => {
             this.addLog('AI 댓글 생성 중', `${username} 게시물 ${postIndex + 1}`)
-            const commentRes = await callGenerateComments({
-              image: imageBase64,
-              content: content,
-              minLength: this.config.commentLength.min,
-              maxLength: this.config.commentLength.max,
-              prompt: this.config.prompt
-            })
+            const commentRes = await this.generateComment(imageBase64, content, this.page!.locator('[role="dialog"]').first(), username)
 
             if (!commentRes.isAllowed) {
               this.addLog('AI 댓글 거부', commentRes.reason, false)

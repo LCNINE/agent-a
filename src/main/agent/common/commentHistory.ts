@@ -13,9 +13,11 @@ export interface CommentedPost {
 export interface CommentHistory {
   commentedPosts: CommentedPost[]
   lastCleanup: number
+  recentComments?: string[]  // 최근 생성한 댓글 내용 (오래된 순, 이전 버전 파일에는 없음)
 }
 
 const HISTORY_DIR = 'commentHistory'
+const MAX_RECENT_COMMENTS = 15
 const MAX_AGE_DAYS = 30  // 30일 이상 지난 기록 삭제
 
 /**
@@ -119,6 +121,10 @@ export function addCommentedPost(history: CommentHistory, postUrl: string, autho
       timestamp: Date.now()
     })
   }
+}
+
+export function addRecentComment(history: CommentHistory, comment: string): void {
+  history.recentComments = [...(history.recentComments ?? []), comment].slice(-MAX_RECENT_COMMENTS)
 }
 
 export function cleanupOldRecords(history: CommentHistory): void {
